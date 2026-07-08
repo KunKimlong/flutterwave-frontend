@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import { verifyTransaction } from "../../lib/api";
+import { initPayment, verifyTransaction } from "../../lib/api";
 import { useAuth } from "../../context/AuthContext";
 import type { PaymentResponse } from "../../lib/types";
 
@@ -14,10 +14,6 @@ declare global {
     interface Window {
         FlutterwaveCheckout: (config: Record<string, unknown>) => void;
     }
-}
-
-function generateTxRef(): string {
-    return "MOMO-" + Date.now().toString(36).toUpperCase() + Math.random().toString(36).substring(2, 6).toUpperCase();
 }
 
 export default function MobileMoneyPaymentPage() {
@@ -59,7 +55,7 @@ export default function MobileMoneyPaymentPage() {
         setForm((prev) => ({ ...prev, [name]: value }));
     };
 
-    const handleSubmit = (e: React.FormEvent) => {
+    const handleSubmit = async (e: React.FormEvent) => {
         e.preventDefault();
         setError("");
 
@@ -74,9 +70,17 @@ export default function MobileMoneyPaymentPage() {
         }
 
         setLoading(true);
-        const txRef = generateTxRef();
 
         try {
+            const initRes = await initPayment({
+                amount: parseFloat(form.amount),
+                currency: form.currency,
+                paymentType: "MOBILE_MONEY",
+                email: form.email,
+                fullName: form.fullName,
+            });
+            const txRef = initRes.txRef!;
+
             window.FlutterwaveCheckout({
                 public_key: FLW_PUBLIC_KEY,
                 tx_ref: txRef,
@@ -114,8 +118,8 @@ export default function MobileMoneyPaymentPage() {
                 },
             });
         } catch (err) {
-            console.error("FlutterwaveCheckout error:", err);
-            setError("Failed to open payment gateway. Check console for details.");
+            console.error("Payment initiation error:", err);
+            setError("Failed to initiate payment. Please try again.");
             setLoading(false);
         }
     };

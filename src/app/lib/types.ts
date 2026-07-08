@@ -59,6 +59,14 @@ export interface AuthResponse {
   expiresIn: number;
 }
 
+export interface InitPaymentRequest {
+  amount: number;
+  currency: string;
+  paymentType: string;
+  email?: string;
+  fullName?: string;
+}
+
 export interface QuoteResponse {
     amount: number;
     currency: string;

@@ -1,4 +1,5 @@
 import type {
+    InitPaymentRequest,
     PaymentResponse,
     SignUpRequest,
     SignInRequest,
@@ -41,6 +42,19 @@ export async function signIn(data: SignInRequest): Promise<AuthResponse> {
   if (!res.ok) {
     const err = await res.text();
     throw new Error(err || "Sign in failed");
+  }
+  return res.json();
+}
+
+export async function initPayment(data: InitPaymentRequest): Promise<PaymentResponse> {
+  const res = await fetch(`${API_BASE}/api/payments/init`, {
+    method: "POST",
+    headers: getAuthHeaders(),
+    body: JSON.stringify(data),
+  });
+  if (!res.ok) {
+    const err = await res.text();
+    throw new Error(err || "Payment initiation failed");
   }
   return res.json();
 }

@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import { verifyTransaction, getPaymentQuote } from "../lib/api";
+import { initPayment, verifyTransaction, getPaymentQuote } from "../lib/api";
 import { useAuth } from "../context/AuthContext";
 import type { PaymentResponse, QuoteResponse } from "../lib/types";
 
@@ -19,10 +19,6 @@ declare global {
     interface Window {
         FlutterwaveCheckout: (config: Record<string, unknown>) => void;
     }
-}
-
-function generateTxRef(prefix: string): string {
-    return prefix + Date.now().toString(36).toUpperCase() + Math.random().toString(36).substring(2, 6).toUpperCase();
 }
 
 export default function PaymentPage() {
@@ -102,7 +98,7 @@ export default function PaymentPage() {
     const [error, setError] = useState("");
 
     const handleSubmit = useCallback(
-        (e: React.FormEvent) => {
+        async (e: React.FormEvent) => {
             e.preventDefault();
             setError("");
 
@@ -123,11 +119,19 @@ export default function PaymentPage() {
 
             const isCard = paymentMethod === "card";
             setLoading(true);
-            const prefix = isCard ? "CRD-" : "MOMO-";
-            const txRef = generateTxRef(prefix);
-            const paymentOptions = isCard ? "card" : "mobilemoney";
 
             try {
+                const paymentType = isCard ? "CARD" : "MOBILE_MONEY";
+                const initRes = await initPayment({
+                    amount: quote.amount,
+                    currency: quote.currency,
+                    paymentType,
+                    email: form.email,
+                    fullName: form.fullName,
+                });
+                const txRef = initRes.txRef!;
+                const paymentOptions = isCard ? "card" : "mobilemoney";
+
                 window.FlutterwaveCheckout({
                     public_key: FLW_PUBLIC_KEY,
                     tx_ref: txRef,
@@ -168,8 +172,8 @@ export default function PaymentPage() {
                     },
                 });
             } catch (err) {
-                console.error("FlutterwaveCheckout error:", err);
-                setError("Failed to open payment gateway. Check console for details.");
+                console.error("Payment initiation error:", err);
+                setError("Failed to initiate payment. Please try again.");
                 setLoading(false);
             }
         },
