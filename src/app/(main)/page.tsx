@@ -1,0 +1,328 @@
+"use client";
+
+import { useCallback, useEffect, useState } from "react";
+import { useRouter } from "next/navigation";
+import { verifyTransaction, getPaymentQuote } from "../lib/api";
+import { useAuth } from "../context/AuthContext";
+import type { PaymentResponse, QuoteResponse } from "../lib/types";
+
+// Only currencies your target corridors actually support via Flutterwave mobile money.
+// XOF: Burkina Faso, Côte d'Ivoire, Senegal (UEMOA)
+// XAF: Cameroon (CEMAC)
+const MOMO_CURRENCIES = ["XAF", "XOF"] as const;
+type MomoCurrency = (typeof MOMO_CURRENCIES)[number];
+type PaymentMethod = "card" | "mobile_money";
+
+const FLW_PUBLIC_KEY = process.env.NEXT_PUBLIC_FLW_PUBLIC_KEY;
+
+declare global {
+    interface Window {
+        FlutterwaveCheckout: (config: Record<string, unknown>) => void;
+    }
+}
+
+function generateTxRef(prefix: string): string {
+    return prefix + Date.now().toString(36).toUpperCase() + Math.random().toString(36).substring(2, 6).toUpperCase();
+}
+
+export default function PaymentPage() {
+    const { token, isLoading, user: authUser } = useAuth();
+    const router = useRouter();
+    const [scriptReady, setScriptReady] = useState(false);
+
+    useEffect(() => {
+        if (!isLoading && !token) router.push("/auth/signin");
+    }, [token, isLoading, router]);
+
+    useEffect(() => {
+        if (typeof window.FlutterwaveCheckout === "function") {
+            setScriptReady(true);
+            return;
+        }
+        const script = document.createElement("script");
+        script.src = "https://checkout.flutterwave.com/v3.js";
+        script.async = true;
+        script.onload = () => setScriptReady(true);
+        script.onerror = () => console.error("Failed to load Flutterwave checkout script");
+        document.body.appendChild(script);
+    }, []);
+
+    const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>("card");
+    const [momoCurrency, setMomoCurrency] = useState<MomoCurrency>("XAF");
+
+    // The backend is always the source of truth for the amount — for card
+    // this is just the EUR plan price, for mobile money it's the pegged
+    // conversion. Never compute or hardcode an amount on the client.
+    const [quote, setQuote] = useState<QuoteResponse | null>(null);
+    const [quoteLoading, setQuoteLoading] = useState(false);
+    const [quoteError, setQuoteError] = useState("");
+
+    const [form, setForm] = useState({
+        fullName: authUser ? `${authUser.firstName} ${authUser.lastName}` : "",
+        email: authUser?.email || "",
+    });
+
+    useEffect(() => {
+        if (authUser) {
+            setForm((prev) => ({
+                ...prev,
+                fullName: `${authUser.firstName} ${authUser.lastName}`,
+                email: authUser.email,
+            }));
+        }
+    }, [authUser]);
+
+    // Fetch a fresh quote whenever the method or currency changes.
+    // Card and mobile money both go through this — symmetric, one rule.
+    useEffect(() => {
+        let cancelled = false;
+        setQuoteLoading(true);
+        setQuoteError("");
+        setQuote(null);
+
+        getPaymentQuote(paymentMethod === "card" ? "CARD" : "MOBILE_MONEY", paymentMethod === "mobile_money" ? momoCurrency : undefined)
+            .then((res) => {
+                if (!cancelled) setQuote(res);
+            })
+            .catch(() => {
+                if (!cancelled) setQuoteError("Could not fetch payment quote. Please try again.");
+            })
+            .finally(() => {
+                if (!cancelled) setQuoteLoading(false);
+            });
+
+        return () => {
+            cancelled = true;
+        };
+    }, [paymentMethod, momoCurrency]);
+
+    const [saveCard, setSaveCard] = useState(false);
+    const [loading, setLoading] = useState(false);
+    const [result, setResult] = useState<PaymentResponse | null>(null);
+    const [error, setError] = useState("");
+
+    const handleSubmit = useCallback(
+        (e: React.FormEvent) => {
+            e.preventDefault();
+            setError("");
+
+            if (!FLW_PUBLIC_KEY) {
+                setError("Payment not configured: missing public key. Contact support.");
+                return;
+            }
+
+            if (typeof window.FlutterwaveCheckout !== "function") {
+                setError("Payment gateway not loaded yet. Please wait a moment and try again.");
+                return;
+            }
+
+            if (!quote) {
+                setError("Payment quote not ready yet. Please wait a moment and try again.");
+                return;
+            }
+
+            const isCard = paymentMethod === "card";
+            setLoading(true);
+            const prefix = isCard ? "CRD-" : "MOMO-";
+            const txRef = generateTxRef(prefix);
+            const paymentOptions = isCard ? "card" : "mobilemoney";
+
+            try {
+                window.FlutterwaveCheckout({
+                    public_key: FLW_PUBLIC_KEY,
+                    tx_ref: txRef,
+                    payment_options: paymentOptions,
+                    amount: quote.amount,
+                    currency: quote.currency,
+                    customer: {
+                        email: form.email,
+                        name: form.fullName,
+                    },
+                    customizations: {
+                        title: "Fueni Doctor Subscription",
+                        description: "Monthly subscription payment",
+                    },
+                    meta: {
+                        quoteRef: quote.quoteRef,
+                    },
+                    callback: (response: unknown) => {
+                        const { transaction_id } = response as { transaction_id: number };
+                        verifyTransaction(transaction_id, saveCard)
+                            .then((verification) => {
+                                setResult(verification);
+                                if (verification.authUrl) {
+                                    sessionStorage.setItem("pendingTxRef", verification.txRef || "");
+                                    sessionStorage.setItem("pendingFlwId", verification.flutterwaveId?.toString() || "");
+                                    window.location.href = verification.authUrl;
+                                }
+                            })
+                            .catch(() => {
+                                setError("Payment completed but verification failed. Contact support.");
+                            })
+                            .finally(() => {
+                                setLoading(false);
+                            });
+                    },
+                    onclose: () => {
+                        setLoading(false);
+                    },
+                });
+            } catch (err) {
+                console.error("FlutterwaveCheckout error:", err);
+                setError("Failed to open payment gateway. Check console for details.");
+                setLoading(false);
+            }
+        },
+        [form.email, form.fullName, paymentMethod, quote, saveCard]
+    );
+
+    const handleReset = () => {
+        setResult(null);
+        setError("");
+    };
+
+    if (isLoading) {
+        return (
+            <div className="flex min-h-screen items-center justify-center">
+                <div className="h-12 w-12 animate-spin rounded-full border-4 border-blue-200 border-t-blue-600" />
+            </div>
+        );
+    }
+
+    if (!token) return null;
+
+    return (
+        <div className="flex min-h-[calc(100vh-57px)] items-center justify-center p-4">
+            <div className="w-full max-w-md rounded-2xl bg-white p-8 shadow-lg">
+                <h1 className="mb-6 text-center text-2xl font-bold text-zinc-900">Payment</h1>
+
+                {!result && (
+                    <form onSubmit={handleSubmit} className="space-y-4">
+                        <div className="grid grid-cols-2 gap-2">
+                            <button
+                                type="button"
+                                onClick={() => setPaymentMethod("card")}
+                                className={`rounded-lg px-4 py-3 text-sm font-semibold transition ${
+                                    paymentMethod === "card"
+                                        ? "bg-blue-600 text-white"
+                                        : "border border-zinc-300 text-zinc-700 hover:bg-zinc-50"
+                                }`}
+                            >
+                                Card Payment
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => setPaymentMethod("mobile_money")}
+                                className={`rounded-lg px-4 py-3 text-sm font-semibold transition ${
+                                    paymentMethod === "mobile_money"
+                                        ? "bg-blue-600 text-white"
+                                        : "border border-zinc-300 text-zinc-700 hover:bg-zinc-50"
+                                }`}
+                            >
+                                Mobile Money
+                            </button>
+                        </div>
+
+                        <div className="rounded-lg bg-zinc-50 p-3 text-sm text-zinc-600">
+                            <span className="font-medium">{form.fullName}</span> &middot; {form.email}
+                        </div>
+
+                        {paymentMethod === "mobile_money" && (
+                            <div>
+                                <label className="mb-1 block text-sm font-medium text-zinc-700">Country / Currency</label>
+                                <select
+                                    value={momoCurrency}
+                                    onChange={(e) => setMomoCurrency(e.target.value as MomoCurrency)}
+                                    className="w-full rounded-lg border border-zinc-300 px-4 py-2 text-sm focus:border-blue-500 focus:outline-none"
+                                >
+                                    <option value="XAF">XAF &mdash; Cameroon</option>
+                                    <option value="XOF">XOF &mdash; Burkina Faso / Côte d&apos;Ivoire / Senegal</option>
+                                </select>
+                            </div>
+                        )}
+
+                        <div className="rounded-lg bg-blue-50 p-3 text-center text-sm text-blue-700">
+                            {quoteLoading && "Fetching amount..."}
+                            {!quoteLoading && quote && (
+                                <>
+                                    Monthly subscription &mdash; <strong>{quote.amount.toLocaleString()} {quote.currency}</strong>
+                                    {quote.currency !== "EUR" && (
+                                        <div className="mt-1 text-xs text-blue-500">
+                                            ({quote.baseAmountEur} EUR at 1 EUR ≈ {(1 / quote.rate).toLocaleString(undefined, { maximumFractionDigits: 3 })} {quote.currency})
+                                        </div>
+                                    )}
+                                </>
+                            )}
+                            {!quoteLoading && !quote && !quoteError && "Preparing amount..."}
+                        </div>
+
+                        {quoteError && <div className="rounded-lg bg-red-50 p-3 text-sm text-red-700">{quoteError}</div>}
+
+                        {paymentMethod === "card" && (
+                            <label className="flex items-center gap-2 text-sm text-zinc-700">
+                                <input
+                                    type="checkbox"
+                                    checked={saveCard}
+                                    onChange={(e) => setSaveCard(e.target.checked)}
+                                    className="rounded border-zinc-300 text-blue-600 focus:ring-blue-500"
+                                />
+                                Save card for future payments
+                            </label>
+                        )}
+
+                        <p className="text-xs text-zinc-500">
+                            {paymentMethod === "card"
+                                ? "You will be redirected to Flutterwave's secure checkout to enter your card details."
+                                : "You will be redirected to Flutterwave's secure checkout to complete your mobile money payment."}
+                        </p>
+
+                        <button
+                            type="submit"
+                            disabled={loading || !scriptReady || quoteLoading || !quote}
+                            className="w-full rounded-lg bg-blue-600 px-4 py-3 text-sm font-semibold text-white transition hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50"
+                        >
+                            {loading
+                                ? "Opening secure checkout..."
+                                : paymentMethod === "card"
+                                    ? "Pay with Card"
+                                    : "Pay with Mobile Money"}
+                        </button>
+                    </form>
+                )}
+
+                {error && <div className="mt-4 rounded-lg bg-red-50 p-3 text-sm text-red-700">{error}</div>}
+
+                {result && !result.authUrl && (
+                    <div
+                        className={`mt-4 rounded-lg p-4 text-sm ${
+                            result.status === "SUCCESSFUL"
+                                ? "bg-green-50 text-green-700"
+                                : result.status === "PENDING"
+                                    ? "bg-amber-50 text-amber-700"
+                                    : "bg-red-50 text-red-700"
+                        }`}
+                    >
+                        <p className="font-semibold">{result.status}</p>
+                        <p>{result.message}</p>
+                        {result.txRef && (
+                            <p className="mt-1 text-xs">
+                                Ref: <code>{result.txRef}</code>
+                            </p>
+                        )}
+                        {result.status === "SUCCESSFUL" && (
+                            <button
+                                type="button"
+                                onClick={handleReset}
+                                className="mt-3 rounded-lg border border-green-300 px-3 py-1 text-xs text-green-700 hover:bg-green-100"
+                            >
+                                Make Another Payment
+                            </button>
+                        )}
+                    </div>
+                )}
+
+                <p className="mt-6 text-center text-xs text-zinc-400">Powered by Flutterwave</p>
+            </div>
+        </div>
+    );
+}
