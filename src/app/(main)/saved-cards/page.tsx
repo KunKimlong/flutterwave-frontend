@@ -2,9 +2,9 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import { deleteSavedCard, getSavedCards, chargeCardWithToken, validateTokenizedCharge } from "../../lib/api";
+import { deleteSavedCard, getSavedCards, chargeCardWithToken, validateTokenizedCharge, getSubaccounts } from "../../lib/api";
 import { useAuth } from "../../context/AuthContext";
-import type { SavedCardResponse } from "../../lib/types";
+import type { SavedCardResponse, SubaccountResponse } from "../../lib/types";
 
 const CURRENCIES = ["NGN", "USD", "KES", "GHS", "ZAR", "UGX", "RWF", "XAF"];
 
@@ -27,6 +27,36 @@ export default function SavedCardsPage() {
     const [pendingTxRef, setPendingTxRef] = useState<string | null>(null);
     const [otpValue, setOtpValue] = useState("");
     const [otpLoading, setOtpLoading] = useState(false);
+
+    const [subaccounts, setSubaccounts] = useState<SubaccountResponse[]>([]);
+    const [isSplit, setIsSplit] = useState(false);
+    const [selectedSubaccountId, setSelectedSubaccountId] = useState("");
+    const [splitType, setSplitType] = useState<"percentage" | "flat">("percentage");
+    const [splitValue, setSplitValue] = useState("");
+
+    useEffect(() => {
+        if (token) {
+            getSubaccounts()
+                .then((data) => {
+                    setSubaccounts(data);
+                    if (data.length > 0) {
+                        setSelectedSubaccountId(data[0].subaccountId);
+                        setSplitType(data[0].splitType);
+                        setSplitValue(data[0].splitValue.toString());
+                    }
+                })
+                .catch((err) => console.error("Failed to fetch sub-accounts", err));
+        }
+    }, [token]);
+
+    const handleSubaccountChange = (subaccountId: string) => {
+        setSelectedSubaccountId(subaccountId);
+        const sub = subaccounts.find((s) => s.subaccountId === subaccountId);
+        if (sub) {
+            setSplitType(sub.splitType);
+            setSplitValue(sub.splitValue.toString());
+        }
+    };
 
     const fetchCards = useCallback(async () => {
         try {
@@ -68,6 +98,9 @@ export default function SavedCardsPage() {
                 savedCardId: cardId,
                 amount: parseFloat(chargeAmount),
                 currency: chargeCurrency,
+                splitSubaccountId: isSplit ? selectedSubaccountId : undefined,
+                splitType: isSplit ? splitType : undefined,
+                splitValue: isSplit ? parseFloat(splitValue) : undefined,
             });
             console.log(result);
             if (result.authRequired && result.authMode === "redirect" && result.redirectUrl) {
@@ -177,7 +210,71 @@ export default function SavedCardsPage() {
 
                             {chargeCardId === card.id && !pendingTxRef && (
                                 <div className="mt-4 border-t border-zinc-100 pt-4">
-                                    <div className="flex items-end gap-3">
+                                    {subaccounts.length > 0 && (
+                                        <div className="mt-4 rounded-xl border border-zinc-200 bg-zinc-50 p-4 space-y-3 w-full">
+                                            <label className="flex items-center gap-2 text-sm font-semibold text-zinc-700">
+                                                <input
+                                                    type="checkbox"
+                                                    checked={isSplit}
+                                                    onChange={(e) => setIsSplit(e.target.checked)}
+                                                    className="rounded border-zinc-300 text-blue-600 focus:ring-blue-500"
+                                                />
+                                                Split payment with sub-account
+                                            </label>
+                                            
+                                            {isSplit && (
+                                                <div className="space-y-3 pt-2 border-t border-zinc-200">
+                                                    <div>
+                                                        <label className="mb-1 block text-xs font-semibold uppercase tracking-wider text-zinc-500">
+                                                            Select Sub-account
+                                                        </label>
+                                                        <select
+                                                            value={selectedSubaccountId}
+                                                            onChange={(e) => handleSubaccountChange(e.target.value)}
+                                                            className="w-full rounded-lg border border-zinc-300 bg-white px-3 py-2 text-sm focus:border-blue-500 focus:outline-none"
+                                                        >
+                                                            {subaccounts.map((sub) => (
+                                                                <option key={sub.id} value={sub.subaccountId}>
+                                                                    {sub.businessName} ({sub.subaccountId})
+                                                                </option>
+                                                            ))}
+                                                        </select>
+                                                    </div>
+
+                                                    <div className="grid grid-cols-2 gap-2">
+                                                        <div>
+                                                            <label className="mb-1 block text-xs font-semibold uppercase tracking-wider text-zinc-500">
+                                                                Split Type
+                                                            </label>
+                                                            <select
+                                                                value={splitType}
+                                                                onChange={(e) => setSplitType(e.target.value as "percentage" | "flat")}
+                                                                className="w-full rounded-lg border border-zinc-300 bg-white px-3 py-2 text-sm focus:border-blue-500 focus:outline-none"
+                                                            >
+                                                                <option value="percentage">Percentage</option>
+                                                                <option value="flat">Flat Amount</option>
+                                                            </select>
+                                                        </div>
+                                                        <div>
+                                                            <label className="mb-1 block text-xs font-semibold uppercase tracking-wider text-zinc-500">
+                                                                Split Value
+                                                            </label>
+                                                            <input
+                                                                type="number"
+                                                                step="any"
+                                                                value={splitValue}
+                                                                onChange={(e) => setSplitValue(e.target.value)}
+                                                                required
+                                                                className="w-full rounded-lg border border-zinc-300 bg-white px-3 py-2 text-sm focus:border-blue-500 focus:outline-none"
+                                                            />
+                                                        </div>
+                                                    </div>
+                                                </div>
+                                            )}
+                                        </div>
+                                    )}
+
+                                    <div className="flex items-end gap-3 mt-4">
                                         <div>
                                             <label className="mb-1 block text-xs font-medium text-zinc-600">Amount</label>
                                             <input

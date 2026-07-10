@@ -16,6 +16,9 @@ export interface PaymentResponse {
   network?: string;
   ussdCode?: string;
   cardLastFour?: string;
+  splitSubaccountId?: string;
+  splitType?: string;
+  splitValue?: number;
 }
 
 export interface SavedCardResponse {
@@ -37,6 +40,9 @@ export interface TokenChargeRequest {
   currency: string;
   fullName?: string;
   email?: string;
+  splitSubaccountId?: string;
+  splitType?: string;
+  splitValue?: number;
 }
 
 export interface SignUpRequest {
@@ -65,6 +71,9 @@ export interface InitPaymentRequest {
   paymentType: string;
   email?: string;
   fullName?: string;
+  splitSubaccountId?: string;
+  splitType?: string;
+  splitValue?: number;
 }
 
 export interface QuoteResponse {
@@ -74,4 +83,38 @@ export interface QuoteResponse {
     baseAmountEur: number;
     quoteRef: string;
     expiresAt: string; // ISO instant string from Java's Instant
+}
+
+export interface SubaccountRequest {
+  accountBank: string;
+  accountNumber: string;
+  businessName: string;
+  businessEmail: string;
+  splitType: "percentage" | "flat";
+  splitValue: number;
+  country: string;
+  mobileNumber: string;
+}
+
+export interface SubaccountResponse {
+  id: number;
+  subaccountId: string;
+  payoutReference: string;
+  accountBank: string;
+  bankName: string;
+  accountNumber: string;
+  businessName: string;
+  businessEmail: string;
+  mobileNumber: string;
+  splitType: "percentage" | "flat";
+  splitValue: number;
+  availableBalance?: number;
+  ledgerBalance?: number;
+  createdAt: string;
+}
+
+export interface BankResponse {
+  id: number;
+  code: string;
+  name: string;
 }

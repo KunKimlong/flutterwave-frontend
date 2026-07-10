@@ -2,9 +2,9 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import { initPayment, verifyTransaction, getPaymentQuote } from "../lib/api";
+import { initPayment, verifyTransaction, getPaymentQuote, getSubaccounts } from "../lib/api";
 import { useAuth } from "../context/AuthContext";
-import type { PaymentResponse, QuoteResponse } from "../lib/types";
+import type { PaymentResponse, QuoteResponse, SubaccountResponse } from "../lib/types";
 
 // Only currencies your target corridors actually support via Flutterwave mobile money.
 // XOF: Burkina Faso, Côte d'Ivoire, Senegal (UEMOA)
@@ -25,6 +25,35 @@ export default function PaymentPage() {
     const { token, isLoading, user: authUser } = useAuth();
     const router = useRouter();
     const [scriptReady, setScriptReady] = useState(false);
+    const [subaccounts, setSubaccounts] = useState<SubaccountResponse[]>([]);
+    const [isSplit, setIsSplit] = useState(false);
+    const [selectedSubaccountId, setSelectedSubaccountId] = useState("");
+    const [splitType, setSplitType] = useState<"percentage" | "flat">("percentage");
+    const [splitValue, setSplitValue] = useState("");
+
+    useEffect(() => {
+        if (token) {
+            getSubaccounts()
+                .then((data) => {
+                    setSubaccounts(data);
+                    if (data.length > 0) {
+                        setSelectedSubaccountId(data[0].subaccountId);
+                        setSplitType(data[0].splitType);
+                        setSplitValue(data[0].splitValue.toString());
+                    }
+                })
+                .catch((err) => console.error("Failed to fetch sub-accounts for split", err));
+        }
+    }, [token]);
+
+    const handleSubaccountChange = (subaccountId: string) => {
+        setSelectedSubaccountId(subaccountId);
+        const sub = subaccounts.find((s) => s.subaccountId === subaccountId);
+        if (sub) {
+            setSplitType(sub.splitType);
+            setSplitValue(sub.splitValue.toString());
+        }
+    };
 
     useEffect(() => {
         if (!isLoading && !token) router.push("/auth/signin");
@@ -128,6 +157,9 @@ export default function PaymentPage() {
                     paymentType,
                     email: form.email,
                     fullName: form.fullName,
+                    splitSubaccountId: isSplit ? selectedSubaccountId : undefined,
+                    splitType: isSplit ? splitType : undefined,
+                    splitValue: isSplit ? parseFloat(splitValue) : undefined,
                 });
                 const txRef = initRes.txRef!;
                 const paymentOptions = isCard ? "card" : "mobilemoney";
@@ -142,6 +174,13 @@ export default function PaymentPage() {
                         email: form.email,
                         name: form.fullName,
                     },
+                    subaccounts: isSplit && selectedSubaccountId ? [
+                        {
+                            id: selectedSubaccountId,
+                            transaction_charge_type: splitType,
+                            transaction_charge: splitValue,
+                        }
+                    ] : undefined,
                     customizations: {
                         title: "Fueni Doctor Subscription",
                         description: "Monthly subscription payment",
@@ -177,7 +216,7 @@ export default function PaymentPage() {
                 setLoading(false);
             }
         },
-        [form.email, form.fullName, paymentMethod, quote, saveCard]
+        [form.email, form.fullName, paymentMethod, quote, saveCard, isSplit, selectedSubaccountId, splitType, splitValue]
     );
 
     const handleReset = () => {
@@ -272,6 +311,70 @@ export default function PaymentPage() {
                                 />
                                 Save card for future payments
                             </label>
+                        )}
+
+                        {subaccounts.length > 0 && (
+                            <div className="rounded-xl border border-zinc-200 bg-zinc-50 p-4 space-y-3">
+                                <label className="flex items-center gap-2 text-sm font-semibold text-zinc-700">
+                                    <input
+                                        type="checkbox"
+                                        checked={isSplit}
+                                        onChange={(e) => setIsSplit(e.target.checked)}
+                                        className="rounded border-zinc-300 text-blue-600 focus:ring-blue-500"
+                                    />
+                                    Split payment with sub-account
+                                </label>
+                                
+                                {isSplit && (
+                                    <div className="space-y-3 pt-2 border-t border-zinc-200">
+                                        <div>
+                                            <label className="mb-1 block text-xs font-semibold uppercase tracking-wider text-zinc-500">
+                                                Select Sub-account
+                                            </label>
+                                            <select
+                                                value={selectedSubaccountId}
+                                                onChange={(e) => handleSubaccountChange(e.target.value)}
+                                                className="w-full rounded-lg border border-zinc-300 bg-white px-3 py-2 text-sm focus:border-blue-500 focus:outline-none"
+                                            >
+                                                {subaccounts.map((sub) => (
+                                                    <option key={sub.id} value={sub.subaccountId}>
+                                                        {sub.businessName} ({sub.subaccountId})
+                                                    </option>
+                                                ))}
+                                            </select>
+                                        </div>
+
+                                        <div className="grid grid-cols-2 gap-2">
+                                            <div>
+                                                <label className="mb-1 block text-xs font-semibold uppercase tracking-wider text-zinc-500">
+                                                    Split Type
+                                                </label>
+                                                <select
+                                                    value={splitType}
+                                                    onChange={(e) => setSplitType(e.target.value as "percentage" | "flat")}
+                                                    className="w-full rounded-lg border border-zinc-300 bg-white px-3 py-2 text-sm focus:border-blue-500 focus:outline-none"
+                                                >
+                                                    <option value="percentage">Percentage</option>
+                                                    <option value="flat">Flat Amount</option>
+                                                </select>
+                                            </div>
+                                            <div>
+                                                <label className="mb-1 block text-xs font-semibold uppercase tracking-wider text-zinc-500">
+                                                    Split Value
+                                                </label>
+                                                <input
+                                                    type="number"
+                                                    step="any"
+                                                    value={splitValue}
+                                                    onChange={(e) => setSplitValue(e.target.value)}
+                                                    required
+                                                    className="w-full rounded-lg border border-zinc-300 bg-white px-3 py-2 text-sm focus:border-blue-500 focus:outline-none"
+                                                />
+                                            </div>
+                                        </div>
+                                    </div>
+                                )}
+                            </div>
                         )}
 
                         <p className="text-xs text-zinc-500">

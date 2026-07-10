@@ -20,6 +20,9 @@ export default function NavBar() {
             <Link href="/saved-cards" className="rounded-lg px-3 py-2 font-medium text-zinc-600 transition hover:bg-zinc-100">
               Saved Cards
             </Link>
+            <Link href="/subaccounts" className="rounded-lg px-3 py-2 font-medium text-zinc-600 transition hover:bg-zinc-100">
+              Sub-accounts
+            </Link>
             <span className="text-zinc-600">{user.firstName} {user.lastName}</span>
             <button
               onClick={logout}

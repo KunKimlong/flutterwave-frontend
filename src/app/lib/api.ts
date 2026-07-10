@@ -7,6 +7,7 @@ import type {
     SavedCardResponse,
     TokenChargeRequest,
     ValidateTokenChargeRequest, QuoteResponse,
+    SubaccountRequest, SubaccountResponse, BankResponse,
 } from "./types";
 
 const API_BASE = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8080";
@@ -144,5 +145,34 @@ export async function getPaymentQuote(
         const err = await res.json().catch(() => null);
         throw new Error(err?.message || "Failed to fetch payment quote");
     }
+    return res.json();
+}
+
+export async function getSubaccounts(): Promise<SubaccountResponse[]> {
+    const res = await fetch(`${API_BASE}/api/subaccounts`, {
+        headers: getAuthHeaders(),
+    });
+    if (!res.ok) throw new Error("Failed to fetch sub-accounts");
+    return res.json();
+}
+
+export async function createSubaccount(data: SubaccountRequest): Promise<SubaccountResponse> {
+    const res = await fetch(`${API_BASE}/api/subaccounts`, {
+        method: "POST",
+        headers: getAuthHeaders(),
+        body: JSON.stringify(data),
+    });
+    if (!res.ok) {
+        const err = await res.json().catch(() => null);
+        throw new Error(err?.message || "Failed to register sub-account");
+    }
+    return res.json();
+}
+
+export async function getBanks(country: string): Promise<BankResponse[]> {
+    const res = await fetch(`${API_BASE}/api/subaccounts/banks/${country}`, {
+        headers: getAuthHeaders(),
+    });
+    if (!res.ok) throw new Error("Failed to fetch banks list");
     return res.json();
 }
